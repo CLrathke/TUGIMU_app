@@ -1,0 +1,281 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>TUG-IMU · Timed Up and Go instrumentado</title>
+    <meta name="description" content="Prova de conceito: mede o Timed Up and Go usando o acelerômetro e o giroscópio do celular, no navegador." />
+    <meta name="theme-color" content="#0a0f12" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="TUG-IMU" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="manifest" href="manifest.webmanifest" />
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="icons/icon.svg" />
+    <link rel="stylesheet" href="css/styles.css?v=5" />
+  </head>
+  <body>
+    <header class="appbar">
+      <div class="brand">
+        <svg viewBox="0 0 32 32" fill="none" aria-hidden="true">
+          <rect x="1" y="1" width="30" height="30" rx="9" fill="#3dd6a9" />
+          <path d="M9 21.5c0-5 2.7-7.5 7-7.5s7 2.5 7 7.5" stroke="#04241c" stroke-width="2.4" stroke-linecap="round" />
+          <circle cx="16" cy="10" r="2.8" fill="#04241c" />
+          <path d="M8 25.5h16" stroke="#04241c" stroke-width="2.4" stroke-linecap="round" />
+        </svg>
+        <span>TUG-IMU</span>
+        <span class="tag">POC</span>
+      </div>
+      <div class="pills" id="envPills"></div>
+    </header>
+
+    <main>
+      <!-- ============================= TESTE ============================= -->
+      <section class="view" id="view-home">
+        <div class="hero card">
+          <h1>Timed Up and Go instrumentado</h1>
+          <p>
+            Levantar, andar 3 m, virar, voltar e sentar — cronometrado e decomposto em fases
+            usando o acelerômetro e o giroscópio deste celular, direto no navegador.
+          </p>
+          <div class="meta">
+            <span class="pill">IMU do celular</span>
+            <span class="pill">sem instalar app</span>
+            <span class="pill">dados ficam no aparelho</span>
+          </div>
+        </div>
+
+        <div class="banner" id="sensorBanner">
+          <span class="ico">◌</span>
+          <div id="sensorBannerText">
+            <b>Sensores ainda desligados.</b> Toque em <b>Calibrar</b> ou <b>Iniciar teste</b> para
+            ativá-los (o navegador exige um toque).
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="step"><span class="n">1</span> Prenda o celular no tronco</div>
+          <div class="place-fixed">
+            <span class="place-ico" aria-hidden="true">▣</span>
+            <div>
+              <b>Peito / esterno, com faixa</b>
+              <small>
+                Tela para fora e parte superior do aparelho para cima. Deixe firme:
+                o celular não pode balançar nem mudar de posição durante a sessão.
+              </small>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="step"><span class="n">2</span> Calibre para este paciente</div>
+          <p class="hint">
+            A calibração é <b>individual e obrigatória antes de cada sessão</b>: 3 ciclos de
+            sentar e levantar, em cerca de 35 s. O app aprende as posturas e o movimento dele(a).
+          </p>
+          <div class="calib-grid">
+            <div class="calib-cell" id="calibCellSep">
+              <small>Separação sentado / em pé</small>
+              <b id="calibSep">—</b>
+            </div>
+            <div class="calib-cell" id="calibCellQuality">
+              <small>Qualidade do perfil</small>
+              <b id="calibQuality">não calibrado</b>
+            </div>
+          </div>
+          <div class="posture">
+            <div class="posture-head">
+              <span class="posture-label" id="postureLabel">—</span>
+              <span class="posture-nums">postura do tronco <b id="postureFlex">—</b></span>
+            </div>
+            <div class="posture-track"><i id="postureBar"></i></div>
+            <p class="hint" style="margin: 6px 0 0">
+              Teste aqui: sente e levante. O app precisa marcar <b>Sentado</b> e <b>Em pé</b>.
+              Se a separação for pequena, ele usa a sequência de eventos.
+            </p>
+          </div>
+          <p class="hint" id="calibNote" style="margin-bottom: 10px">
+            Informe o ID do participante e faça a calibração.
+          </p>
+          <button class="btn btn-ghost" id="btnCalib">Calibrar este paciente (≈ 35 s)</button>
+        </div>
+
+        <div class="card">
+          <div class="step"><span class="n">3</span> Faça o teste</div>
+          <div class="field">
+            <label for="participant">ID / participante</label>
+            <input id="participant" type="text" placeholder="obrigatório para calibrar" autocomplete="off" />
+          </div>
+          <div class="field">
+            <label for="distance">Distância de ida (m)</label>
+            <input id="distance" type="number" value="3" min="1" max="10" step="0.5" inputmode="decimal" />
+          </div>
+          <div class="row-between">
+            <label class="switch">
+              <input type="checkbox" id="voiceOn" checked />
+              <span class="track"></span>
+              <span class="label">Comandos de voz</span>
+            </label>
+            <button type="button" class="linkbtn" id="btnVoiceTest">testar voz</button>
+          </div>
+          <p class="hint" id="startGate">Calibre este paciente para liberar o teste.</p>
+          <button class="btn btn-primary btn-xl" id="btnStart">Iniciar teste</button>
+          <button class="btn btn-ghost" id="btnDemo">▶ Ver demonstração (12 s)</button>
+        </div>
+
+        <details class="card">
+          <summary>Como o teste funciona</summary>
+          <div class="body">
+            <ol>
+              <li>Fique <b>em pé, em frente à cadeira</b>, com o celular preso ao peito.</li>
+              <li>Toque em <b>Iniciar teste</b>. A voz avisa que o teste começa em 5 segundos.</li>
+              <li>No <b>1º bipe</b>, sente-se na cadeira e aguarde mais 5 segundos.</li>
+              <li>No <b>2º bipe</b>, levante-se, ande até a marca (3 m), dê meia volta, volte e sente-se.</li>
+              <li>O app cronometra a partir do 2º bipe e detecta levantar, passos, giro e o momento de sentar.</li>
+            </ol>
+            <p style="margin-bottom: 0">
+              O tempo total é o desfecho principal. As fases (levantar, ida, giro, volta, sentar)
+              são estimativas instrumentadas — úteis para acompanhar evolução, mas não substituem
+              avaliação clínica.
+            </p>
+          </div>
+        </details>
+      </section>
+
+      <!-- ============================= CALIBRAÇÃO ============================= -->
+      <section class="view hidden" id="view-calib">
+        <div class="card">
+          <h2>Calibração personalizada</h2>
+          <p class="hint" id="calWho">Paciente: —</p>
+          <p class="hint">
+            Repita <b>3 vezes</b> o movimento de sentar e levantar, seguindo a voz e os bipes.
+            Comece <b>em pé, em frente à cadeira</b>, com o celular já preso ao peito.
+            Cada etapa dura 5 segundos.
+          </p>
+          <div class="cal-steps" id="calSteps"></div>
+        </div>
+
+        <div class="card cal-live">
+          <div class="cal-count" id="calCount">—</div>
+          <p class="cue" id="calCue">Pronto para calibrar.</p>
+          <p class="hint" id="calSub">Toque em começar e siga as instruções.</p>
+          <div class="progress"><div id="calRunBar"></div></div>
+          <p class="hint" id="calResult" style="margin-bottom: 0"></p>
+        </div>
+
+        <button class="btn btn-primary btn-xl" id="btnCalGo">Começar calibração</button>
+        <button class="btn btn-ghost" id="btnCalClear">Apagar calibração deste paciente</button>
+        <button class="btn btn-danger" id="btnCalBack">Voltar</button>
+      </section>
+
+      <!-- ============================= EXECUÇÃO ============================= -->
+      <section class="view hidden" id="view-run">
+        <div class="run-head">
+          <span class="phase-chip sit" id="runPhase">Sentado</span>
+          <span class="hz-label" id="runHz">— Hz</span>
+        </div>
+
+        <div class="timer" id="runTimer">0,00<span>s</span></div>
+        <p class="cue" id="runCue">Aguarde o sinal.</p>
+
+        <div class="metrics">
+          <div><b id="mSteps">0</b><small>passos</small></div>
+          <div><b id="mTurn">0°</b><small>giro</small></div>
+          <div><b id="mPosture">—</b><small>postura</small></div>
+          <div><b id="mDyn">—</b><small>movimento</small></div>
+        </div>
+
+        <canvas id="liveChart" height="170"></canvas>
+
+        <div class="btn-row" style="margin-top: 14px">
+          <button class="btn btn-ghost" id="btnFinish">Finalizar agora</button>
+          <button class="btn btn-danger" id="btnCancel">Cancelar</button>
+        </div>
+      </section>
+
+      <!-- ============================= RESULTADO ============================= -->
+      <section class="view hidden" id="view-result">
+        <div class="result-hero">
+          <div class="big" id="resTotal">—</div>
+          <div><span class="badge neutral" id="resBadge">—</span></div>
+          <div class="sub" id="resSub"></div>
+        </div>
+
+        <div class="card">
+          <h2>Fases</h2>
+          <div class="stack-bar" id="resStack"></div>
+          <div class="phase-list" id="resPhases"></div>
+        </div>
+
+        <div class="card">
+          <h2>Métricas</h2>
+          <div class="grid2" id="resStats"></div>
+          <ul class="warn-list" id="resWarn"></ul>
+        </div>
+
+        <div class="card">
+          <h2>Curva do teste</h2>
+          <canvas id="resChart" height="170"></canvas>
+          <p class="footnote" style="margin-bottom: 0">
+            Linhas: verde = postura do tronco (0% em pé, 100% sentado); amarelo = giro acumulado; azul = movimento (oscilação bruta). As linhas verticais marcam os eventos detectados.
+          </p>
+        </div>
+
+        <div class="card">
+          <div class="btn-row">
+            <button class="btn btn-primary" id="btnSave">Salvar</button>
+            <button class="btn btn-ghost" id="btnCsv">Baixar CSV</button>
+          </div>
+          <button class="btn btn-ghost" id="btnJson">Baixar resumo (JSON)</button>
+          <button class="btn btn-ghost" id="btnNew">Novo teste</button>
+          <p class="footnote">
+            Faixas de referência: &lt;10 s independente · 10–19 s independência parcial ·
+            ≥20 s assistência. Risco de queda costuma ser sinalizado a partir de ~13,5 s.
+            Esta é uma prova de conceito, não um dispositivo médico validado.
+          </p>
+        </div>
+      </section>
+
+      <!-- ============================= HISTÓRICO ============================= -->
+      <section class="view hidden" id="view-history">
+        <div class="card">
+          <div class="step"><span class="n">≡</span> Histórico neste aparelho</div>
+          <div id="histList"></div>
+        </div>
+        <div class="card">
+          <button class="btn btn-ghost" id="btnHistCsv">Exportar histórico (CSV)</button>
+          <button class="btn btn-danger" id="btnHistClear">Apagar histórico</button>
+          <p class="footnote">
+            Os dados ficam apenas no armazenamento local do navegador. Exporte antes de limpar o
+            navegador ou trocar de aparelho.
+          </p>
+        </div>
+      </section>
+    </main>
+
+    <nav class="tabbar">
+      <button data-view="home" class="active" aria-label="Teste">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round">
+          <path d="M12 3v4M12 17v4M3 12h4M17 12h4" />
+          <circle cx="12" cy="12" r="3.5" />
+        </svg>
+        Teste
+      </button>
+      <button data-view="history" aria-label="Histórico">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round">
+          <path d="M4 6h16M4 12h16M4 18h10" />
+        </svg>
+        Histórico
+      </button>
+    </nav>
+
+    <div class="countdown hidden" id="countdown">3</div>
+    <div class="toast hidden" id="toast"></div>
+
+    <script src="js/core.js?v=4"></script>
+    <script src="js/sensors.js?v=4"></script>
+    <script src="js/app.js?v=5"></script>
+  </body>
+</html>

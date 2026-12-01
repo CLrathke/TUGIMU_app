@@ -1,0 +1,4 @@
+.cert/
+captures/*.json
+*.log
+

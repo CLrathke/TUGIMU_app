@@ -1,0 +1,27 @@
+{
+  "name": "TUG-IMU · Timed Up and Go instrumentado",
+  "short_name": "TUG-IMU",
+  "description": "Mede o Timed Up and Go com o acelerômetro e o giroscópio do celular, direto no navegador.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0a0f12",
+  "theme_color": "#0a0f12",
+  "lang": "pt-BR",
+  "categories": ["health", "medical", "productivity"],
+  "icons": [
+    {
+      "src": "icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "maskable"
+    }
+  ]
+}

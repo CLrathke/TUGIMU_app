@@ -1,0 +1,339 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Testes · TUG-IMU</title>
+    <style>
+      body {
+        margin: 0;
+        padding: 24px;
+        font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+        background: #0f1417;
+        color: #e6edf1;
+      }
+      h1 { font-size: 20px; margin: 0 0 4px; }
+      p.sub { margin: 0 0 20px; color: #8fa3ad; font-size: 13px; max-width: 900px; }
+      table { border-collapse: collapse; width: 100%; max-width: 1100px; }
+      th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #223037; font-size: 13px; }
+      th { color: #8fa3ad; font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+      .ok { color: #48d597; font-weight: 600; }
+      .fail { color: #ff6b6b; font-weight: 600; }
+      .num { font-variant-numeric: tabular-nums; }
+      #summary { margin-top: 18px; padding: 12px 16px; border-radius: 10px; background: #151d21; border: 1px solid #223037; max-width: 1068px; }
+      #summary.pass { border-color: #2c6b50; }
+      #summary.fail { border-color: #7a3131; }
+      details { max-width: 1100px; margin-top: 16px; }
+      pre { background: #131a1e; border: 1px solid #223037; border-radius: 8px; padding: 12px; overflow: auto; font-size: 12px; }
+    </style>
+  </head>
+  <body>
+    <h1>Testes do núcleo · TUG-IMU</h1>
+    <p class="sub">
+      Simulações sintéticas de um Timed Up and Go com o celular preso ao tronco (peito/esterno).
+      Cada cenário roda o mesmo pipeline de sinal e a mesma máquina de estados usados no app,
+      com o perfil de calibração personalizado. Ao final, os perfis aprendidos nas capturas reais
+      (pasta <code>captures/</code>) também são avaliados.
+    </p>
+    <table>
+      <thead>
+        <tr>
+          <th>Cenário</th>
+          <th>Check</th>
+          <th>Esperado</th>
+          <th>Obtido</th>
+          <th>Status</th>
+        </tr>
+      </thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <div id="summary">Executando…</div>
+    <details>
+      <summary style="cursor: pointer; color: #8fa3ad">Resumo bruto (JSON)</summary>
+      <pre id="json"></pre>
+    </details>
+    <div id="done" hidden></div>
+
+    <script src="../js/core.js"></script>
+    <script>
+      (function () {
+        const C = window.TUGCore;
+        const rows = document.getElementById('rows');
+        const results = [];
+        const profiles = {};
+        let failures = 0;
+        let checksTotal = 0;
+        let skipped = 0;
+
+        function addRow(scenario, check, expected, got, ok) {
+          checksTotal++;
+          if (!ok) failures++;
+          const tr = document.createElement('tr');
+          tr.innerHTML =
+            '<td>' + scenario + '</td>' +
+            '<td>' + check + '</td>' +
+            '<td class="num">' + expected + '</td>' +
+            '<td class="num">' + got + '</td>' +
+            '<td class="' + (ok ? 'ok' : 'fail') + '">' + (ok ? 'PASS' : 'FAIL') + '</td>';
+          rows.appendChild(tr);
+        }
+
+        function fmt(v, d) {
+          if (v == null || !isFinite(v)) return '—';
+          return Number(v).toFixed(d == null ? 2 : d).replace('.', ',');
+        }
+        const near = (v, target, tol) => v != null && isFinite(v) && Math.abs(v - target) <= tol;
+        const C1 = (name, expected, got, ok) => ({ name, expected, got, ok });
+
+        // roda um TUG sintético com o perfil fornecido (como o app faz)
+        function runTug(calib, cfg) {
+          const sim = C.simulateTUG(Object.assign({}, cfg || {}, { calib: calib }));
+          const pipe = new C.TugPipeline();
+          pipe.setCalib(calib);
+          const det = new C.TugDetector(calib);
+          det.start(sim.truth.tGo);
+          let sitSum = 0,
+            sitN = 0;
+          for (const s of sim.samples) {
+            const d = pipe.push(s);
+            if (s.t < sim.truth.tGo - 300) {
+              sitSum += d.flex;
+              sitN++;
+            }
+            if (s.t >= sim.truth.tGo) det.push(d);
+          }
+          if (det.state !== 'DONE') det.stop(sim.samples[sim.samples.length - 1].t);
+          const sum = C.summarize(det, { distanceM: 3 });
+          return { sim, sum, det, diag: { sitFlex: sitN ? sitSum / sitN : NaN, hz: pipe.hz } };
+        }
+
+        function scenario(name, calib, cfg, checks) {
+          const r = runTug(calib, cfg);
+          const out = checks(r.sum, r.sim.truth, r.diag, r.det);
+          out.forEach((c) => addRow(name, c.name, c.expected, c.got, c.ok));
+          results.push({ name, truth: r.sim.truth, summary: r.sum, diag: r.diag, checks: out });
+        }
+
+        const base = C.defaultTrunkCalib();
+
+        // ------------------------------------------------------------ 1
+        scenario('normal', base, {}, function (sum, truth, diag) {
+          return [
+            C1('tempo total (s)', '9,90 ±0,90', fmt(sum.totalS), near(sum.totalS, truth.totalS, 0.9)),
+            C1('teste completo', 'sim', sum.complete ? 'sim' : 'não', sum.complete),
+            C1('ângulo do giro (°)', '180 ±30', fmt(sum.turnAngleDeg, 0), near(Math.abs(sum.turnAngleDeg), 180, 30)),
+            C1(
+              'passos',
+              '~' + truth.approxSteps + ' ±30%',
+              String(sum.steps),
+              Math.abs(sum.steps - truth.approxSteps) <= Math.max(2, truth.approxSteps * 0.3)
+            ),
+            C1('levantar (s)', '0,20–1,80', fmt(sum.sitToStandS), sum.sitToStandS > 0.2 && sum.sitToStandS < 1.8),
+            C1('giro: duração (s)', '0,50–3,00', fmt(sum.turnS), sum.turnS > 0.5 && sum.turnS < 3.0),
+            C1('ida (s)', '≥1,20', fmt(sum.walkOutS), sum.walkOutS > 1.2),
+            C1('volta (s)', '≥1,20', fmt(sum.walkBackS), sum.walkBackS > 1.2),
+            C1('postura sentado antes da largada', '≥0,80', fmt(diag.sitFlex, 2), diag.sitFlex >= 0.8),
+          ];
+        });
+
+        // ------------------------------------------------------------ 2
+        scenario(
+          'lento / frágil',
+          base,
+          {
+            seed: 7,
+            tSitEnd: 2500,
+            tStandEnd: 4600,
+            tWalkOutEnd: 8800,
+            tTurnEnd: 11200,
+            tWalkBackEnd: 16000,
+            tSitEnd2: 18500,
+            tTotal: 20000,
+            stepHz: 1.05,
+            bounceAmp: 1.9,
+            turnDeg: 175,
+          },
+          function (sum, truth) {
+            return [
+              C1('tempo total (s)', '17,00 ±1,20', fmt(sum.totalS), near(sum.totalS, truth.totalS, 1.2)),
+              C1('teste completo', 'sim', sum.complete ? 'sim' : 'não', sum.complete),
+              C1('ângulo do giro (°)', '175 ±30', fmt(sum.turnAngleDeg, 0), near(Math.abs(sum.turnAngleDeg), 175, 30)),
+              C1(
+                'passos',
+                '~' + truth.approxSteps + ' ±35%',
+                String(sum.steps),
+                Math.abs(sum.steps - truth.approxSteps) <= Math.max(2, truth.approxSteps * 0.35)
+              ),
+              C1('cadência (passos/min)', '63 ±18', fmt(sum.cadence, 0), near(sum.cadence, 63, 18)),
+              C1('giro: duração (s)', '1,5–4,5', fmt(sum.turnS), sum.turnS > 1.5 && sum.turnS < 4.5),
+            ];
+          }
+        );
+
+        // ------------------------------------------------------------ 3
+        scenario('sem giro (marcha curta)', base, { seed: 11, turnDeg: 0 }, function (sum, truth) {
+          return [
+            C1('tempo total (s)', '9,90 ±0,90', fmt(sum.totalS), near(sum.totalS, truth.totalS, 0.9)),
+            C1('teste completo', 'sim', sum.complete ? 'sim' : 'não', sum.complete),
+            C1('giro detectado', 'não', sum.turnAngleDeg == null ? 'não' : fmt(sum.turnAngleDeg, 0) + '°', sum.turnAngleDeg == null),
+            C1('passos', '≥5', String(sum.steps), sum.steps >= 5),
+          ];
+        });
+
+        // ------------------------------------------------------------ 4
+        scenario(
+          'ruído alto + viés do giroscópio',
+          base,
+          {
+            seed: 23,
+            noiseA: 0.15,
+            noiseG: 0.012,
+            gyroBias: { x: 0.02, y: -0.015, z: 0.01 },
+          },
+          function (sum, truth) {
+            return [
+              C1('tempo total (s)', '9,90 ±1,20', fmt(sum.totalS), near(sum.totalS, truth.totalS, 1.2)),
+              C1('ângulo do giro (°)', '180 ±40', fmt(sum.turnAngleDeg, 0), near(Math.abs(sum.turnAngleDeg), 180, 40)),
+              C1('teste completo', 'sim', sum.complete ? 'sim' : 'não', sum.complete),
+            ];
+          }
+        );
+
+        // ------------------------------------------------------------ 5
+        // sentado e em pé quase na mesma orientação: o app cai para a
+        // detecção por sequência de eventos (rajadas de aceleração).
+        const weak = C.defaultTrunkCalib();
+        weak.sitUp = C.norm3({ x: base.standUp.x + 0.005, y: base.standUp.y - 0.015, z: base.standUp.z + 0.02 });
+        weak.separationDeg = C.angleDeg3(weak.sitUp, weak.standUp);
+        weak.postureValid = false;
+        weak.quality = 'weak';
+        weak.motionThreshold = 1.3;
+        scenario('separação fraca (fallback por eventos)', weak, { seed: 31 }, function (sum, truth, diag, det) {
+          return [
+            C1('separação (°)', '<4', fmt(weak.separationDeg, 1), weak.separationDeg < 4),
+            C1('postura válida', 'não', det.o.postureValid ? 'sim' : 'não', det.o.postureValid === false),
+            C1('teste completo', 'sim', sum.complete ? 'sim' : 'não', sum.complete),
+            C1('tempo total (s)', '9,90 ±1,50', fmt(sum.totalS), near(sum.totalS, truth.totalS, 1.5)),
+            C1('levantar detectado', 'sim', det.standT != null ? 'sim' : 'não', det.standT != null),
+          ];
+        });
+
+        // ------------------------------------------------------------ 6
+        // tronco com separação angular grande (outra montagem/paciente)
+        const wide = C.defaultTrunkCalib();
+        wide.sitUp = C.norm3({ x: 0.02, y: 0.76, z: 0.65 });
+        wide.separationDeg = C.angleDeg3(wide.sitUp, wide.standUp);
+        scenario('outra montagem (separação ~25°)', wide, { seed: 5 }, function (sum, truth) {
+          return [
+            C1('tempo total (s)', '9,90 ±0,90', fmt(sum.totalS), near(sum.totalS, truth.totalS, 0.9)),
+            C1('teste completo', 'sim', sum.complete ? 'sim' : 'não', sum.complete),
+            C1('ângulo do giro (°)', '180 ±35', fmt(sum.turnAngleDeg, 0), near(Math.abs(sum.turnAngleDeg), 180, 35)),
+          ];
+        });
+
+        // ------------------------------------------------- calibração real
+        const EMPTY = C.analyzeTrunkCalibration([], []);
+        addRow('analisador', 'sem amostras → inválido', 'invalid', EMPTY.quality, EMPTY.quality === 'invalid');
+
+        async function loadCapture(name) {
+          try {
+            const r = await fetch('../captures/' + name, { cache: 'no-store' });
+            if (!r.ok) return null;
+            return await r.json();
+          } catch (e) {
+            return null;
+          }
+        }
+
+        function phasesFromCapture(d) {
+          // schedule é relativo ao fim da contagem da captura; as amostras usam
+          // performance.now(). Como a gravação termina junto com o cronograma,
+          // recuperamos o deslocamento pela duração total.
+          const samples = d.samples;
+          const schedule = d.schedule;
+          const step = (schedule[schedule.length - 1].t - schedule[0].t) / (schedule.length - 1);
+          const total = schedule[schedule.length - 1].t + step;
+          const offset = samples[samples.length - 1].t - samples[0].t - total;
+          return schedule.map((s, i) => {
+            const label = s.label || '';
+            const pose = /sent/i.test(label) ? 'sit' : 'stand';
+            const t0 = samples[0].t + offset + s.t;
+            const next = schedule[i + 1];
+            return {
+              key: label,
+              pose,
+              t0,
+              t1: samples[0].t + offset + (next ? next.t : total),
+            };
+          });
+        }
+
+        async function realCaptures() {
+          const files = ['chest_20261201_113747.json', 'chest_20261201_113847.json'];
+          const list = [];
+          for (const f of files) {
+            const d = await loadCapture(f);
+            if (d && d.samples && d.samples.length) list.push({ file: f, data: d });
+          }
+          if (!list.length) {
+            skipped++;
+            return;
+          }
+          for (const item of list) {
+            const p = C.analyzeTrunkCalibration(item.data.samples, phasesFromCapture(item.data), {
+              participant: 'captura',
+            });
+            profiles[item.file] = p;
+            results.push({ name: item.file, profile: p });
+            const name = 'captura real ' + item.file.slice(-9, -5);
+            addRow(name, 'ciclos aprendidos', '≥2', String(p.cycles), p.cycles >= 2);
+            addRow(name, 'qualidade', 'good/weak', p.quality, p.quality === 'good' || p.quality === 'weak');
+            addRow(name, 'separação (°)', '>0', fmt(p.separationDeg, 1), p.separationDeg > 0);
+            addRow(
+              name,
+              'limiar de rajada (m/s²)',
+              '0,8–2,6',
+              fmt(p.motionThreshold, 2),
+              p.motionThreshold >= 0.8 && p.motionThreshold <= 2.6
+            );
+            addRow(
+              name,
+              'coerência postura/qualidade',
+              'separação ≥4° ⇒ postura válida',
+              p.separationDeg >= 4 ? String(p.postureValid) : 'fraca',
+              p.separationDeg < 4 ? p.postureValid === false : p.postureValid === true
+            );
+
+            // o perfil aprendido precisa continuar detectando um TUG completo
+            const r = runTug(p, {});
+            const name2 = 'TUG com perfil de ' + item.file.slice(-9, -5);
+            addRow(name2, 'teste completo', 'sim', r.sum.complete ? 'sim' : 'não', r.sum.complete);
+            addRow(
+              name2,
+              'tempo total (s)',
+              '9,90 ±1,20',
+              fmt(r.sum.totalS),
+              near(r.sum.totalS, r.sim.truth.totalS, 1.2)
+            );
+          }
+        }
+
+        realCaptures().then(function () {
+          const box = document.getElementById('summary');
+          box.className = failures ? 'fail' : 'pass';
+          box.textContent = failures
+            ? failures + ' de ' + checksTotal + ' checks falharam'
+            : 'Todos os ' + checksTotal + ' checks passaram' + (skipped ? ' (capturas reais não carregadas)' : '');
+          document.getElementById('json').textContent = JSON.stringify(
+            results.map((r) => ({ name: r.name, summary: r.summary, diag: r.diag, profile: r.profile })),
+            null,
+            2
+          );
+          document.getElementById('done').hidden = false;
+          window.__TEST_RESULTS = { failures, checksTotal, skipped, results, profiles };
+          console.log('TUG-IMU tests:', failures ? 'FAIL' : 'PASS', failures + '/' + checksTotal);
+        });
+      })();
+    </script>
+  </body>
+</html>
